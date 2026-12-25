@@ -46,7 +46,11 @@ const Sesi = {
   simpan(token, profil) { this.token = token; this.profil = profil; try { localStorage.setItem('sias.sesi', JSON.stringify({ token, profil })); } catch (e) { /* mode privat */ } },
   hapus() { this.token = this.profil = null; try { localStorage.removeItem('sias.sesi'); } catch (e) { /* mode privat */ } }
 };
-const boleh = (z) => { const i = (Sesi.profil && Sesi.profil.izin) || []; return i[0] === '*' || i.includes(z); };
+/* Pengesahan khusus Kepala Sekolah: tidak ikut terbuka untuk Admin. Server memeriksa hal yang sama. */
+const KHUSUS_KEPSEK = ['disposisi.beri', 'legalisir.setuju', 'laporan.setuju', 'kegiatan.verifikasi', 'rkas.setuju', 'buku.buka'];
+const izinku = () => (Sesi.profil && Sesi.profil.izin) || [];
+const adminkah = () => izinku().includes('*');
+const boleh = (z) => izinku().includes(z) || (adminkah() && !KHUSUS_KEPSEK.includes(z));
 const peran = (p) => !!Sesi.profil && Sesi.profil.peran.includes(p);
 
 /* ---------- API */
@@ -54,7 +58,7 @@ class GalatApi extends Error { constructor(m, kode) { super(m); this.kode = kode
 const GAS_URL = ((window.APP_CONFIG || {}).GAS_URL || '').trim();
 const SIAP = /^(https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec|\/exec)$/.test(GAS_URL);
 /* Aksi ini membawa ID dari perangkat, jadi aman dikirim ulang bila sinyal putus di tengah jalan. */
-const AMAN_ULANG = /^(sinkron|publik\.|surat\.ambil|masuk\.simpan|legalisir\.|mutasi\.simpan|kegiatan\.(simpan|bulan)|foto\.|laporan\.bulanan|crm\.(daftar|riwayat)|wa\.ringkas|sistem\.log|berkas\.ambil)/;
+const AMAN_ULANG = /^(sinkron|publik\.|surat\.ambil|masuk\.simpan|legalisir\.|mutasi\.simpan|kegiatan\.(simpan|bulan)|usulan\.simpan|program\.simpan|aset\.|rkas\.(item|pagu|catat)|hapus\.data|sampah\.daftar|belanja\.|kas\.simpan|spj\.|buku\.(simpan|sedia)|eksemplar\.status|pinjam\.(baru|kembali)|paket\.|kunjungan\.|absen\.|libur\.|perpus\.|stok\.mutasi|foto\.|laporan\.bulanan|crm\.(daftar|riwayat)|wa\.ringkas|sistem\.log|berkas\.ambil)/;
 const sedang = new Map();
 async function kirim(action, data, sisa) {
   const c = new AbortController(), t = setTimeout(() => c.abort(), 60000); let r;
@@ -75,7 +79,7 @@ async function kirim(action, data, sisa) {
 }
 async function api(action, data = {}) {
   if (!SIAP) throw new GalatApi('Alamat server belum diisi di js/config.js.', 'SETUP');
-  const baca = /^(sinkron|publik\.|crm\.(daftar|riwayat)|wa\.ringkas|sistem\.log|laporan\.bulanan|kegiatan\.bulan|foto\.ambil)/.test(action), kunci = action + JSON.stringify(data);
+  const baca = /^(sinkron|publik\.|crm\.(daftar|riwayat)|wa\.ringkas|sistem\.log|laporan\.bulanan|kegiatan\.bulan|aset\.riwayat|sampah\.daftar|foto\.ambil)/.test(action), kunci = action + JSON.stringify(data);
   if (baca && sedang.has(kunci)) return sedang.get(kunci); // permintaan kembar menumpang yang sudah jalan
   const p = kirim(action, data, AMAN_ULANG.test(action) ? 2 : 0).then((r) => {
     if (r.ubah) Data.terapkanUbah(r.ubah);
@@ -99,7 +103,7 @@ const Data = {
   semua(t) {
     if (this.memo[t]) return this.memo[t];
     let a = this.t[t] || []; const l = [...this.lapis.values()].filter((x) => x.t === t);
-    if (l.length) { const m = new Map(a.map((r) => [r.ID, r])); l.forEach((x) => m.set(x.b.ID, { ...(m.get(x.b.ID) || {}), ...x.b, _tunda: 1 })); a = [...m.values()]; }
+    if (l.length) { const m = new Map(a.map((r) => [r.ID, r])); l.forEach((x) => x.b._hapus ? m.delete(x.b.ID) : m.set(x.b.ID, { ...(m.get(x.b.ID) || {}), ...x.b, _tunda: 1 })); a = [...m.values()]; }
     return this.memo[t] = a;
   },
   peta(t) { const k = '#' + t; return this.memo[k] ||= new Map(this.semua(t).map((r) => [r.ID, r])); },
@@ -119,6 +123,7 @@ const Data = {
   terapkanSinkron(s) {
     const kena = Object.keys(s.tabel);
     kena.forEach((t) => { const x = s.tabel[t]; this.t[t] = this.urai(x.k, x.d); this.v[t] = x.v; this.basi(t); });
+    if (s.profil && Sesi.profil && s.profil.id === Sesi.profil.id && JSON.stringify(s.profil) !== JSON.stringify(Sesi.profil)) { Sesi.simpan(Sesi.token, s.profil); hakBerubah(); }
     if (s.penghitung) this.penghitung = s.penghitung; this.terakhir = Date.now();
     if (kena.length) { this.simpan(); this.pendengar(kena); }
   },
@@ -127,8 +132,8 @@ const Data = {
 };
 /* Menyimpan dengan tampilan seketika: baris langsung berubah di layar, lalu dibatalkan bila server menolak. */
 async function simpanCepat(action, data, t, baris) {
-  const kunci = idBaru('L'); Data.lapis.set(kunci, { t, b: baris }); Data.basi(t); Data.pendengar([t]);
-  const lepas = () => { Data.lapis.delete(kunci); Data.basi(t); };
+  const kunci = [].concat(baris).map((b) => { const k = idBaru('L'); Data.lapis.set(k, { t, b }); return k; }); Data.basi(t); Data.pendengar([t]);
+  const lepas = () => { kunci.forEach((k) => Data.lapis.delete(k)); Data.basi(t); };
   try { const r = await kirimTulis(action, data, lepas); return r; } catch (e) { lepas(); Data.pendengar([t]); throw e; }
 }
 async function kirimTulis(action, data, sebelumTerap) {
@@ -147,7 +152,7 @@ function jagaSinkron() {
     if (Date.now() - Data.terakhir > jeda) { Data.terakhir = Date.now(); Data.sinkron().catch(() => {}); }
   }, 5000);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - Data.terakhir > 20000) Data.sinkron().catch(() => {}); });
-  addEventListener('online', () => { statusSinyal(); Data.sinkron().catch(() => {}); Keluar.jalan(); });
+  addEventListener('online', () => { statusSinyal(); Data.sinkron().catch(() => {}); Keluar.jalan(); Pindaian.kirim(); });
   addEventListener('offline', statusSinyal);
 }
 

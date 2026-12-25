@@ -1,6 +1,6 @@
 /* app.js — kerangka aplikasi, rute, masuk/keluar, pencarian, dan pemasangan sebagai PWA. */
 'use strict';
-const VERSI = '1.0.0';
+const VERSI = '1.4.0';
 const INFO = (() => { try { return JSON.parse(localStorage.getItem('sias.info') || '{}'); } catch (e) { return {}; } })();
 function simpanInfo(o) { Object.assign(INFO, o); try { localStorage.setItem('sias.info', JSON.stringify(INFO)); } catch (e) { /* mode privat */ } }
 const logo = () => { const l = (Sesi.profil && Data.setelan('LOGO')) || INFO.LOGO; return l ? `<img src="${h(l)}" alt="">` : ikon('graduation-cap'); };
@@ -8,8 +8,8 @@ const logo = () => { const l = (Sesi.profil && Data.setelan('LOGO')) || INFO.LOG
 /* [rute, ikon, label, label pendek, syarat] */
 const MENU = () => [
   ['beranda', 'house', 'Beranda', 'Beranda', 1], ['surat/ambil', 'mail', 'Surat', 'Surat', 1], ['legalisir', 'stamp', 'Legalisir', 'Legalisir', boleh('legalisir.lihat')],
-  ['induk/siswa', 'book-open', lihatPenuh() || boleh('laporan.lihat') ? 'Buku Induk & Laporan' : 'Siswa Kelas Saya', 'Siswa', 1], ['kegiatan/daftar', 'camera', 'Laporan Kegiatan', 'Kegiatan', 1], ['wa/pesan', 'message-circle', 'WhatsApp', 'WhatsApp', boleh('wa.kelola')],
-  ['segera/sarpras', 'building-2', 'Sarpras & RKAS', '', 1, 1], ['segera/bos', 'wallet', 'BOS & SPJ', '', 1, 1], ['segera/perpus', 'library', 'Perpustakaan', '', 1, 1], ['segera/absensi', 'calendar-check', 'Absensi', '', 1, 1],
+  ['induk/siswa', 'book-open', lihatPenuh() || boleh('laporan.lihat') ? 'Buku Induk & Laporan' : 'Siswa Kelas Saya', 'Siswa', 1], ['kegiatan/daftar', 'camera', 'Laporan Kegiatan', 'Kegiatan', 1], [boleh('wa.kelola') ? 'wa/pesan' : 'wa/persetujuan', 'message-circle', 'WhatsApp', 'WhatsApp', boleh('wa.kelola') || boleh('wa.setuju')],
+  [boleh('sarpras.lihat') ? 'sarpras/rkas' : 'sarpras/usulan', 'building-2', boleh('sarpras.lihat') ? 'Sarpras & RKAS' : 'Usulan Kebutuhan', boleh('sarpras.lihat') ? 'Sarpras' : 'Usulan', 1], boleh('bos.lihat') ? ['bos/belanja', 'wallet', 'BOS & SPJ', 'BOS', 1] : [0, 0, 0, 0, 0], [kelolaBuku() ? 'perpus/layani' : 'perpus/katalog', 'library', 'Perpustakaan', 'Perpus', 1], pakaiAbsen() ? [absenAwal(), 'calendar-check', 'Absensi', 'Absensi', 1] : [0, 0, 0, 0, 0],
   ['atur/sekolah', 'database', 'Pengaturan & Data Induk', 'Pengaturan', boleh('induk.kelola')]
 ].filter((m) => m[4]);
 
@@ -26,15 +26,18 @@ function gambar() {
   if (!pindah && H.daftar && kini.arg !== r.arg && r.kunci !== 'legalisir') { kini = r; return gambarDaftar(); }
   kini = r; $('.app').dataset.rute = r.kunci; $('#kepala').innerHTML = `<h1>${H.judul()}</h1><p>${h(H.sub())}</p>`; document.title = $('#kepala h1').textContent.trim() + ' — SIAS';
   el.innerHTML = `${H.tab || H.alat ? `<div class="bar">${H.tab ? H.tab() : '<span></span>'}<div class="alat">${H.alat && !r.arg ? H.alat() : r.kunci.startsWith('surat/masuk') && H.alat ? H.alat() : ''}</div></div>` : ''}${H.html(r.arg)}`;
-  if (H.daftar) gambarDaftar(); if (H.pasang) H.pasang(el); Foto.isi(el); tandaiMenu(); lonceng(); if (pindah) { scrollTo(0, 0); $('#utama').focus({ preventScroll: true }); }
+  if (H.daftar) gambarDaftar(); if (H.pasang) H.pasang(el); Foto.isi(el); tandaiMenu(); lonceng(); if (pindah) { const tb = $('.bar .tab [aria-current]'); if (tb) tb.parentNode.scrollLeft = tb.offsetLeft - tb.parentNode.offsetLeft - 60; scrollTo(0, 0); $('#utama').focus({ preventScroll: true }); }
 }
 function gambarDaftar() { const H = HALAMAN[kini.kunci], d = $('#dft'); if (H.daftar && d) { d.innerHTML = H.daftar(kini.arg); Foto.isi(d); } }
 /* Data berubah: gambar ulang seperlunya, tanpa mengganggu yang sedang mengetik */
 Data.pendengar = tunda((t) => { if (!Sesi.token || !$('.app') || !kini) return; if (kini.publik !== undefined) return; const H = HALAMAN[kini.kunci]; lonceng(); if (H.saatData) H.saatData(t); if (H.tetap) return; if (H.daftar) { if (!$('#dft form:focus-within')) gambarDaftar(); const tb = $('.bar .tab'); if (tb && H.tab) tb.outerHTML = H.tab(); if (kini.kunci === 'legalisir' && !kini.arg && !$('#isi input:focus')) { const s = $('.saringan'); if (s) { const x = document.createElement('div'); x.innerHTML = H.html(); s.replaceWith($('.saringan', x)); } } } else if (!$('#isi form:focus-within')) gambar(); }, 60);
 
+/* Hak akses berubah di server (misalnya setelah pembaruan aplikasi): bangun ulang menu */
+function hakBerubah() { if ($('.app')) setTimeout(() => { if (!Sesi.token) return; gambarKerangka(); kini = null; gambar(); }); }
+
 /* ---------- kerangka */
 function gambarKerangka() {
-  const u = Sesi.profil, m = MENU(), pr = u.peran.map((p) => PERAN_NAMA[p]).join(', '), bawah = m.filter((x) => x[3] && !['wa/pesan', 'atur/sekolah'].includes(x[0])).slice(0, 5);
+  const u = Sesi.profil, m = MENU(), pr = u.peran.map((p) => PERAN_NAMA[p]).join(', '), tugasnya = (x) => (x[0].startsWith('absen/') && (peran('piket') || kelasku().length)) || ['perpus', 'bos', 'sarpras'].some((p) => peran(p) && x[0].startsWith(p + '/')) ? 0 : 1, kandidat = m.filter((x) => x[3] && !/^(wa|atur)\//.test(x[0])), bawah = [kandidat[0], ...kandidat.slice(1).sort((a, b) => tugasnya(a) - tugasnya(b))].slice(0, 5);
   $('#akar').innerHTML = `<a class="lompat" href="#utama">Lompat ke isi</a><div class="app"><aside class="sisi"><a class="merek" href="#/beranda"><span class="logo">${logo()}</span><span><b>SIAS Teluk Mengkudu</b><small>Administrasi Sekolah Terpadu</small></span></a><nav aria-label="Menu utama">${m.map((x) => `<a href="#/${x[0]}" data-menu="${x[0].split('/')[x[5] ? 1 : 0]}" class="${x[5] ? 'segera' : ''}" title="${x[2]}">${ikon(x[1])}<span>${x[2]}</span>${x[5] ? '<em>Segera</em>' : ''}</a>`).join('')}</nav><div class="kakisisi"><a href="#/bantuan" data-menu="bantuan" title="Bantuan">${ikon('circle-help')}<span>Bantuan</span></a><button type="button" data-aksi="akun" title="Akun saya">${ikon('settings')}<span>Akun Saya</span></button><button type="button" class="merah" data-aksi="keluar" title="Keluar">${ikon('log-out')}<span>Keluar</span></button></div></aside>
     <main id="utama" tabindex="-1"><header class="atas"><div class="merekhp"><span class="logo">${logo()}</span><span><b>SIAS Teluk Mengkudu</b><small>${h(Data.setelan('NAMA_SEKOLAH'))}</small></span></div><div id="kepala"></div><div class="kananatas"><div class="cariglobal"><label class="cari">${ikon('search')}<input type="search" id="cariSemua" placeholder="Cari siswa, surat, legalisir…" aria-label="Cari di seluruh aplikasi" autocomplete="off"></label><div id="hasilCari" hidden></div></div><button type="button" class="ikonbtn lonceng" data-aksi="tugas" aria-label="Tugas menunggu">${ikon('bell')}<i hidden></i></button><button type="button" class="profil" data-aksi="akun">${orang(u.nama)}<span><b>${h(panggilan())}</b><small>${h(pr)}</small></span></button></div></header><p id="sinyal" class="sinyal" role="status" hidden>${ikon('wifi-off')}Tidak ada sinyal. Data terakhir tetap bisa dilihat, dan laporan kegiatan dikirim saat tersambung.</p><div id="isi"></div></main>
     <nav class="bawah" aria-label="Menu utama">${bawah.map((x) => `<a href="#/${x[0]}" data-menu="${x[0].split('/')[0]}">${ikon(x[1])}<span>${x[3]}</span></a>`).join('')}<button type="button" data-aksi="lainnya">${ikon('menu')}<span>Lainnya</span></button></nav></div>`;
@@ -48,8 +51,8 @@ AKSI.lainnya = () => { jendela({ judul: 'Menu lainnya', isi: `<div class="menula
 const isianSandi = () => F.teks('lama', 'Kata sandi sekarang', '', { t: 'password', w: 1, auto: 'current-password' }) + F.teks('baru', 'Kata sandi baru', '', { t: 'password', w: 1, auto: 'new-password', pola: '(?=.*[A-Za-z])(?=.*\\d).{8,}', judul: 'Minimal 8 karakter, ada huruf dan angka.', b: 'Minimal 8 karakter, ada huruf dan angka.' }) + F.teks('ulang', 'Ulangi kata sandi baru', '', { t: 'password', w: 1, auto: 'new-password' });
 async function gantiSandi(d) { if (d.baru !== d.ulang) throw new Error('Ulangan kata sandi tidak sama.'); const r = await api('auth.gantiSandi', { lama: d.lama, baru: d.baru }); Sesi.simpan(r.token, r.profil); Data.terapkanSinkron(r.sinkron); return r; }
 AKSI.akun = () => { $$('dialog[open]').forEach((d) => d.close()); const u = Sesi.profil; formulir({ judul: 'Akun saya', tombol: 'Ganti Kata Sandi', isi: `<div class="orang besar">${orang(u.nama)}<div><h3>${h(u.nama)}</h3><small>${h(u.peran.map((p) => PERAN_NAMA[p]).join(', '))}</small></div></div><h4>Ganti kata sandi</h4>${isianSandi()}`, kirim: async (d) => { await gantiSandi(d); toast('Kata sandi diganti. Perangkat lain otomatis keluar.'); } }); };
-AKSI.keluar = () => { $$('dialog[open]').forEach((d) => d.close()); const n = Keluar.d.size; tanya('Keluar dari SIAS', n ? n + ' laporan kegiatan belum terunggah. Laporan tetap tersimpan di perangkat ini dan terkirim saat Anda masuk lagi.' : 'Data di perangkat ini akan dibersihkan.', 'Keluar', async () => { await keluar(); }); };
-async function keluar(pesan) { Sesi.hapus(); kini = null; Object.keys(SAR).forEach((k) => delete SAR[k]); PILIH.clear(); [LAPOR, REKAP].forEach((o) => Object.keys(o).forEach((k) => delete o[k])); Object.assign(WA, { r: null, k: null, t: 0, tk: 0 }); LOG.d = null; LOG.t = 0; Foto.m.clear(); Keluar.d.clear(); await Data.bersihkan(); $$('dialog[open]').forEach((d) => d.close()); layarMasuk(); if (pesan) toast(pesan, 'info'); }
+AKSI.keluar = () => { $$('dialog[open]').forEach((d) => d.close()); const n = Keluar.d.size, p = Pindaian.d.length; if (p) Pindaian.kirim(); tanya('Keluar dari SIAS', p ? p + ' pindaian absensi belum terkirim. Tunggu sampai terkirim sebelum keluar. Bila tetap keluar, pindaian tersimpan di HP ini dan terkirim saat Anda masuk lagi (paling lama 3 hari).' : n ? n + ' laporan kegiatan belum terunggah. Laporan tetap tersimpan di perangkat ini dan terkirim saat Anda masuk lagi.' : 'Data di perangkat ini akan dibersihkan.', 'Keluar', async () => { await keluar(); }); };
+async function keluar(pesan) { Sesi.hapus(); kini = null; Object.keys(SAR).forEach((k) => delete SAR[k]); PILIH.clear(); [LAPOR, REKAP].forEach((o) => Object.keys(o).forEach((k) => delete o[k])); Object.assign(WA, { r: null, k: null, t: 0, tk: 0 }); LOG.d = null; LOG.t = 0; SAMPAH.d = null; SAMPAH.t = 0; ABSN.draf.clear(); ABSN.rekap.clear(); ABSN.log = []; Pindaian.d = []; Object.assign(LAYANI, { mode: 'pinjam', orang: null, eks: null, log: [], hadir: {} }); Object.keys(BOSS).forEach((k) => { BOSS[k] = ""; }); Foto.m.clear(); Keluar.d.clear(); await Data.bersihkan(); $$('dialog[open]').forEach((d) => d.close()); layarMasuk(); if (pesan) toast(pesan, 'info'); }
 
 /* ---------- pencarian di seluruh aplikasi, langsung dari data di perangkat */
 function cariSemua(q) {
@@ -58,6 +61,9 @@ function cariSemua(q) {
   t('Surat keluar', 'mail', Data.semua('SuratKeluar').filter((s) => cocok([s.Nomor, s.Perihal, s.Tujuan].join(' '), q)).map((s) => ['surat/keluar?' + s.Nomor, s.Nomor, s.Perihal]));
   t('Surat masuk', 'inbox', Data.semua('SuratMasuk').filter((s) => cocok([s.NoAgenda, s.Perihal, s.Pengirim].join(' '), q)).map((s) => ['surat/masuk/' + s.ID, s.NoAgenda + ' ' + s.Pengirim, s.Perihal]));
   t('Legalisir', 'stamp', Data.semua('Legalisir').filter((s) => cocok([s.Nomor, s.NamaAlumni, s.NoIjazah].join(' '), q)).map((s) => ['legalisir/' + s.ID, s.NamaAlumni, (s.Nomor || 'Belum bernomor') + ' • ' + s.Status]));
+  t('Aset', 'package', Data.semua('Aset').filter((s) => cocok([s.Kode, s.Nama, s.Merek, s.Lokasi].join(' '), q)).map((s) => ['sarpras/aset/' + s.ID, s.Nama, s.Kode + ' • ' + (s.Lokasi || 'Tanpa lokasi')]));
+  t('Belanja BOS', 'wallet', Data.semua('Belanja').filter((s) => cocok([s.NoBukti, s.Uraian, s.Penerima].join(' '), q)).map((s) => ['bos/belanja/' + s.ID, s.Uraian, s.NoBukti + ' • ' + rupiah(s.Total)]));
+  t('Buku', 'library', Data.semua('Buku').filter((s) => cocok([s.Judul, s.Pengarang].join(' '), q)).map((s) => ['perpus/katalog/' + s.ID, s.Judul, s.Pengarang || s.Jenis]));
   return o.join('') || '<p class="samar">Tidak ditemukan.</p>';
 }
 
@@ -76,9 +82,9 @@ function layarGanti(r, lama) {
   f.addEventListener('submit', async (e) => { e.preventDefault(); if (!periksa(f)) return; g.hidden = true; muat(b, true); Sesi.token = r.token; try { await gantiSandi(dataForm(f)); await mulai(); } catch (x) { Sesi.token = null; g.textContent = x.message; g.hidden = false; } finally { muat(b, false); } });
 }
 async function mulai(s) {
-  if (s) Data.terapkanSinkron(s); await Keluar.muat(); $('#akar').innerHTML = ''; if (/^#\/?v\//.test(location.hash)) location.hash = '#/beranda'; gambar(); Keluar.jalan();
+  if (s) Data.terapkanSinkron(s); await Keluar.muat(); Pindaian.muat(); $('#akar').innerHTML = ''; if (/^#\/?v\//.test(location.hash)) location.hash = '#/beranda'; gambar(); Keluar.jalan();
   /* Alamat aplikasi dicatat otomatis sekali agar QR dan tautan WA benar */
-  if (Sesi.profil.izin[0] === '*' && !Data.setelan('APP_URL') && location.protocol === 'https:') api('setelan.simpan', { isi: { APP_URL: alamatApp() } }).catch(() => {});
+  if (adminkah() && !Data.setelan('APP_URL') && location.protocol === 'https:') api('setelan.simpan', { isi: { APP_URL: alamatApp() } }).catch(() => {});
 }
 
 /* ---------- halaman publik dari QR */
@@ -114,4 +120,8 @@ addEventListener('hashchange', () => { const m = /^#\/surat\/keluar\?(.+)$/.exec
   const ada = await Data.muat(); if (ada) { await mulai(); Data.sinkron().catch(() => {}); }
   else { $('#akar').innerHTML = `<main class="masuk"><section class="kartu">${rangka(5)}<p>Menyiapkan data…</p></section></main>`; try { await Data.sinkron(); await mulai(); } catch (e) { if (Sesi.token) $('#akar').innerHTML = `<main class="masuk"><section class="kartu">${kosong('cloud-off', 'Belum bisa memuat data', e.message)}<button type="button" class="btn" data-aksi="muatUlang">Coba lagi</button></section></main>`; } }
 })();
-if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  /* Versi baru terpasang di belakang layar: beri tahu, jangan memuat ulang saat orang sedang mengetik */
+  const lama = !!navigator.serviceWorker.controller; navigator.serviceWorker.addEventListener('controllerchange', () => { if (lama) toast('SIAS sudah diperbarui.', 'info', { label: 'Muat ulang', fn: () => location.reload() }); });
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
